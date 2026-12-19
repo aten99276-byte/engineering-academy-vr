@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Академия инженерии VR</title>
+<script src="https://cdn.babylonjs.com/babylon.js"></script>
+<style>
+*{box-sizing:border-box}
+html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#111}
+#renderCanvas{width:100%;height:100%;display:block;touch-action:none}
+#hud{position:absolute;top:18px;left:18px;color:#fff;background:rgba(15,19,23,.84);padding:16px 20px;border:1px solid rgba(220,190,130,.5);border-radius:10px;font:14px Arial;max-width:310px;line-height:1.6}
+#hud strong{font-size:19px;color:#e8c98f}
+#help{position:absolute;bottom:18px;left:18px;color:#fff;background:rgba(15,19,23,.8);padding:12px 16px;border-radius:8px;font:13px Arial;line-height:1.6}
+#info{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:none;width:min(420px,90%);padding:24px;color:white;background:rgba(15,20,24,.96);border:1px solid #c6a66b;border-radius:12px;font:15px Arial;line-height:1.6}
+#info h2{color:#e8c98f;margin-top:0}
+#info button,#vrButton{background:#a77b3d;color:white;border:0;padding:12px 18px;border-radius:7px;cursor:pointer;font-weight:bold}
+#vrButton{position:absolute;right:20px;bottom:20px;font-size:15px}
+#crosshair{position:absolute;top:50%;left:50%;width:7px;height:7px;border:1px solid white;border-radius:50%;pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="renderCanvas"></canvas>
+<div id="hud"><strong>АКАДЕМИЯ ИНЖЕНЕРИИ</strong><br>История и инженерные технологии<br><span id="status">Добро пожаловать! Исследуйте академию.</span></div>
+<div id="help"><b>Управление:</b><br>W A S D — движение<br>Мышь — осмотр вокруг<br>E или щелчок — изучить объект<br>ESC — освободить мышь</div>
+<div id="crosshair"></div>
+<div id="info"><h2 id="infoTitle"></h2><p id="infoText"></p><button onclick="closeInfo()">Продолжить исследование</button></div>
+<button id="vrButton">Войти в VR</button>
+
+<script>
+const canvas=document.getElementById("renderCanvas");
+const engine=new BABYLON.Engine(canvas,true,{preserveDrawingBuffer:true,stencil:true});
+let scene,camera,xrExperience,selectedObject=null;
+
+const academyInfo={
+ egypt:{title:"Лаборатория Древнего Египта",text:"Изучите устройство пирамид, внутренние коридоры, камеры, каменные блоки и строительные рампы. Здесь будет практическое задание по строительству пирамиды."},
+ rome:{title:"Лаборатория Римской инженерии",text:"Исследуйте акведук, каменные арки и систему водоснабжения. Узнайте, как инженеры Древнего Рима доставляли воду в города."},
+ mechanics:{title:"Лаборатория древних механизмов",text:"Изучите принципы работы рычагов, блоков, шестерён и подъёмных устройств, которые помогали перемещать тяжёлые грузы."},
+ bridge:{title:"Лаборатория архитектуры",text:"Изучите каменные мосты, опоры и распределение нагрузки. В практической части предстоит построить устойчивую конструкцию."}
+};
+
+function mat(name,color,roughness=.85){
+ const m=new BABYLON.PBRMaterial(name,scene);
+ m.albedoColor=BABYLON.Color3.FromHexString(color);m.roughness=roughness;m.metallic=0;return m;
+}
+function box(name,x,y,z,w,h,d,m){
+ const o=BABYLON.MeshBuilder.CreateBox(name,{width:w,height:h,depth:d},scene);
+ o.position.set(x,y,z);o.material=m;o.checkCollisions=true;return o;
+}
+function cylinder(name,x,y,z,h,d,m,t=32){
+ const o=BABYLON.MeshBuilder.CreateCylinder(name,{height:h,diameter:d,tessellation:t},scene);
+ o.position.set(x,y,z);o.material=m;o.checkCollisions=true;return o;
+}
+function showInfo(title,text){
+ document.getElementById("infoTitle").textContent=title;
+ document.getElementById("infoText").textContent=text;
+ document.getElementById("info").style.display="block";
+ document.getElementById("status").textContent="Вы изучаете: "+title;
+}
+function closeInfo(){document.getElementById("info").style.display="none";}
+function marker(name,x,z,title,description,m){
+ const o=box(name,x,1.5,z,3,3,.7,m);
+ o.metadata={title,description};o.isPickable=true;return o;
+}
+function createPyramid(x,z,size,m){
+ const p=BABYLON.MeshBuilder.CreateCylinder("pyramid",{height:size*.72,diameterTop:0,diameterBottom:size,tessellation:4},scene);
+ p.rotation.y=Math.PI/4;p.position.set(x,size*.36,z);p.material=m;p.checkCollisions=true;
+ for(let i=0;i<7;i++){
+  const level=size*(1-i/8);
+  const step=BABYLON.MeshBuilder.CreateCylinder("pyramidStoneCourse",{height:.13,diameterTop:level*.88,diameterBottom:level,tessellation:4},scene);
+  step.rotation.y=Math.PI/4;step.position.set(x,.35+i*.75,z);step.material=m;step.checkCollisions=true;
+ }
+}
+function createAqueduct(x,z,m){
+ for(let i=0;i<6;i++){
+  const px=x+i*4;
+  box("aqueductPier",px,3,z,1.1,6,1.3,m);
+  const arch=BABYLON.MeshBuilder.CreateTorus("aqueductArch",{diameter:3.7,thickness:.65,tessellation:32},scene);
+  arch.position.set(px+2,3.5,z);arch.rotation.x=Math.PI/2;arch.scaling.y=1.35;arch.material=m;
+ }
+ box("aqueductWaterChannel",x+10,6.4,z,24,.55,1.8,m);
+}
+function createWorkshop(x,z,stone,wood,bronze){
+ box("workshopFloor",x,.18,z,12,.35,10,stone);
+ for(let i=0;i<4;i++){
+  box("workshopPost",x-5+i*3.3,2.3,z-4,.35,4.5,.35,wood);
+  box("workshopPost",x-5+i*3.3,2.3,z+4,.35,4.5,.35,wood);
+ }
+ box("workshopBeam",x,4.6,z,12,.4,.5,wood);
+ box("workbench",x,1,z,5,.4,2,wood);
+ cylinder("largeBronzeGear",x,3.3,z,.35,2.8,bronze,48);
+ cylinder("gearHub",x,3.3,z,.6,.7,wood,32);
+ for(let i=0;i<12;i++){
+  const a=i*Math.PI/6;const tooth=box("gearTooth",x+Math.cos(a)*1.5,3.3,z+Math.sin(a)*1.5,.45,.45,.45,bronze);tooth.rotation.y=-a;
+ }
+}
+function createBridge(x,z,m){
+ box("stoneBridgeDeck",x,1,z,18,1.2,5,m);
+ for(let i=0;i<7;i++)cylinder("bridgeSupport",x-8+i*2.65,.4,z,.8,.75,m,24).scaling.z=2;
+ box("bridgeRail",x,2,z-2.5,18,.5,.45,m);
+ box("bridgeRail",x,2,z+2.5,18,.5,.45,m);
+}
+
+function createScene(){
+ scene=new BABYLON.Scene(engine);
+ scene.clearColor=new BABYLON.Color4(.67,.73,.78,1);
+ scene.collisionsEnabled=true;scene.gravity=new BABYLON.Vector3(0,-.22,0);
+ scene.fogMode=BABYLON.Scene.FOGMODE_EXP2;scene.fogDensity=.002;scene.fogColor=new BABYLON.Color3(.67,.70,.70);
+
+ camera=new BABYLON.UniversalCamera("player",new BABYLON.Vector3(0,2,-22),scene);
+ camera.setTarget(new BABYLON.Vector3(0,2,0));camera.attachControl(canvas,true);
+ camera.speed=.35;camera.angularSensibility=3500;camera.minZ=.1;
+ camera.applyGravity=true;camera.checkCollisions=true;camera.ellipsoid=new BABYLON.Vector3(.45,.9,.45);
+ camera.keysUp=[87,38];camera.keysDown=[83,40];camera.keysLeft=[65,37];camera.keysRight=[68,39];
+
+ const sun=new BABYLON.DirectionalLight("sun",new BABYLON.Vector3(-.5,-1,.4),scene);
+ sun.position=new BABYLON.Vector3(30,50,-20);sun.intensity=2.1;
+ const hemi=new BABYLON.HemisphericLight("sky",new BABYLON.Vector3(0,1,0),scene);hemi.intensity=.65;
+ const shadows=new BABYLON.ShadowGenerator(2048,sun);shadows.useBlurExponentialShadowMap=true;shadows.blurKernel=24;
+
+ const sand=mat("Sandstone","#b99a6b"),lightStone=mat("Limestone","#d0b58a");
+ const darkStone=mat("DarkStone","#746b5d"),wood=mat("AncientWood","#67432b");
+ const bronze=mat("Bronze","#80603b",.35),groundMat=mat("DesertGround","#a58b65");
+
+ const ground=BABYLON.MeshBuilder.CreateGround("ground",{width:180,height:180,subdivisions:4},scene);
+ ground.material=groundMat;ground.checkCollisions=true;
+ box("academyPlatform",0,.1,0,72,.35,55,lightStone);
+ box("centralWalkway",0,.3,-4,8,.18,42,sand);
+
+ // Главные входные ворота
+ box("gateLeft",-5,4,-25,1.2,8,1.4,sand);box("gateRight",5,4,-25,1.2,8,1.4,sand);
+ box("gateTop",0,8,-25,11,1.3,1.8,sand);
+ const gateArch=BABYLON.MeshBuilder.CreateTorus("gateArch",{diameter:8,thickness:1.2,tessellation:40},scene);
+ gateArch.position.set(0,7,-25);gateArch.rotation.x=Math.PI/2;gateArch.material=lightStone;
+
+ createPyramid(-23,2,17,sand);
+ marker("egyptMarker",-23,12,academyInfo.egypt.title,academyInfo.egypt.text,darkStone);
+ createAqueduct(12,3,lightStone);
+ marker("romeMarker",22,9,academyInfo.rome.title,academyInfo.rome.text,darkStone);
+ createWorkshop(-22,25,lightStone,wood,bronze);
+ marker("mechanicsMarker",-22,19,academyInfo.mechanics.title,academyInfo.mechanics.text,darkStone);
+ createBridge(20,27,lightStone);
+ marker("bridgeMarker",20,20,academyInfo.bridge.title,academyInfo.bridge.text,darkStone);
+
+ // Колоннада центральной площади
+ for(let i=0;i<8;i++){
+  const z=-18+i*5;
+  for(const x of [-9,9]){
+   cylinder("columnBase",x,.7,z,.5,1.5,lightStone);
+   cylinder("column",x,2.4,z,3,.95,lightStone);
+   cylinder("columnCapital",x,4.1,z,.45,1.5,lightStone);
+  }
+ }
+ for(let i=0;i<12;i++)box("boundaryStone",-35+i*6,1.1,-30,5.7,2.2,1.2,sand);
+ for(let i=0;i<10;i++)box("stoneBlocks",-32+i*3.5,.65,34,3,1.3,2,darkStone);
+
+ // Факелы и локальный тёплый свет
+ for(const x of [-7,7])for(const z of [-17,-5,7,19]){
+  cylinder("torchStand",x,1.2,z,2.4,.25,wood,12);
+  const flame=BABYLON.MeshBuilder.CreateSphere("torchFlame",{diameter:.55,segments:12},scene);
+  flame.position.set(x,2.55,z);
+  const fm=new BABYLON.StandardMaterial("flameMaterial",scene);
+  fm.emissiveColor=new BABYLON.Color3(1,.45,.08);flame.material=fm;
+  const fire=new BABYLON.PointLight("torchLight",new BABYLON.Vector3(x,2.6,z),scene);
+  fire.diffuse=new BABYLON.Color3(1,.55,.2);fire.intensity=.5;fire.range=9;
+ }
+ scene.meshes.forEach(m=>{if(m!==ground&&m.getTotalVertices()>0)shadows.addShadowCaster(m);});
+
+ // Осмотр объекта мышью
+ scene.onPointerObservable.add(pointerInfo=>{
+  if(pointerInfo.type===BABYLON.PointerEventTypes.POINTERPICK){
+   const picked=pointerInfo.pickInfo?.pickedMesh;
+   if(picked?.metadata?.title)showInfo(picked.metadata.title,picked.metadata.description);
+  }
+ });
+ // Наведение и клавиша E
+ scene.onBeforeRenderObservable.add(()=>{
+  const hit=scene.pickWithRay(camera.getForwardRay(3.5),m=>m.metadata?.title!==undefined);
+  selectedObject=hit?.hit?hit.pickedMesh:null;
+  if(selectedObject)document.getElementById("status").textContent="Нажмите E, чтобы изучить объект";
+ });
+ scene.onKeyboardObservable.add(kb=>{
+  if(kb.type===BABYLON.KeyboardEventTypes.KEYDOWN&&kb.event.key.toLowerCase()==="e"&&selectedObject)
+   showInfo(selectedObject.metadata.title,selectedObject.metadata.description);
+ });
+ return scene;
+}
+
+createScene();
+document.getElementById("vrButton").addEventListener("click",async()=>{
+ try{
+  if(!navigator.xr){alert("WebXR не поддерживается. Откройте игру в браузере Meta Quest или Chrome.");return;}
+  if(!xrExperience)xrExperience=await scene.createDefaultXRExperienceAsync({floorMeshes:[scene.getMeshByName("ground"),scene.getMeshByName("academyPlatform")]});
+  await xrExperience.baseExperience.enterXRAsync("immersive-vr","local-floor");
+ }catch(error){console.error(error);alert("Не удалось запустить VR. Проверьте HTTPS и поддержку WebXR.");}
+});
+engine.runRenderLoop(()=>{if(scene)scene.render();});
+window.addEventListener("resize",()=>engine.resize());
+</script>
+</body>
+</html>
